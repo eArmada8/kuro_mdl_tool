@@ -80,11 +80,11 @@ def unpack_dxgi_vector(f, stride, dxgi_format, e = '<'):
 def pack_dxgi_vector(f, data, stride, dxgi_format, e = '<'):
     n_code, s_code, vec_elements, numtype, float_max = _dxgi_info(dxgi_format, stride, e)
     if not n_code == None:
-        # Convert normalized floats to integers
+        # Convert normalized floats to integers.  NaN is converted to 0 before conversion to an integer.
         if numtype == 'UNORM':
-            data = [int(round(min(max(x,0), 1) * float_max)) for x in data]
-        elif numtype == 'SNORM':
-            data = [int(round(min(max(x,-1), 1) * float_max)) for x in data]
+            data = [int(round(min(max(0,x), 1) * float_max)) for x in data]
+        elif numtype == 'SNORM': # x != x detects NaN
+            data = [int(round(min(max(x if not x != x else 0,-1), 1) * float_max)) for x in data]
         f.write(struct.pack(e+"{}{}".format(vec_elements, s_code), *data[:vec_elements]))
     else:
         write = f.write(data)
@@ -246,7 +246,7 @@ def read_vb(vb_filename, fmt_struct, e = '<'):
     else:
         print("Decoding error when trying to interpret fmt file for {0}!\r\n".format(vb_filename))
         input("Press Enter to abort.")
-        raise
+        raise ValueError("No stride found in fmt file.")
 
 def _write_elements(vb_data, vb_stream, fmt_struct, input_slot = None, e = '<', interleave = True):
     stride_sem = "vb{} stride".format(input_slot) if not input_slot == None else "stride"
@@ -265,18 +265,22 @@ def _write_elements(vb_data, vb_stream, fmt_struct, input_slot = None, e = '<', 
             n_code, s_code, vec_elements, numtype, float_max = _dxgi_info(elements[i]["Format"], buffer_strides[i], e)
             if not n_code is None:
                 n_array = numpy.array([row[:vec_elements] for row in vb_data[i]["Buffer"]]).reshape(num_vertex, vec_elements)
-                if numtype == 'UNORM':
-                    n_array = numpy.rint(numpy.clip(n_array, 0, 1) * float_max)
-                elif numtype == 'SNORM':
-                    n_array = numpy.rint(numpy.clip(n_array, -1, 1) * float_max)
+                if numtype in ['UNORM','SNORM']:
+                    n_array = numpy.nan_to_num(n_array, nan=0.0)
+                    if numtype == 'UNORM':
+                        n_array = numpy.rint(numpy.clip(n_array, 0, 1) * float_max)
+                    elif numtype == 'SNORM':
+                        n_array = numpy.rint(numpy.clip(n_array, -1, 1) * float_max)
                 if numtype in ['UINT', 'SINT']:
                     if (n_array.size > 0) and numpy.issubdtype(n_array.dtype, numpy.floating):
                         raise TypeError(f"Expected integer array, got float dtype {n_array.dtype}")
                 if numtype == 'FLOAT':
                     info = numpy.finfo(n_code)
+                    check = n_array[numpy.isfinite(n_array)]  # Do not check NaN / inf / -inf values (they are legal floats)
                 else:
                     info = numpy.iinfo(n_code)
-                if (n_array.size > 0) and ((n_array < info.min).any() or (n_array > info.max).any()):
+                    check = n_array
+                if (check.size > 0) and ((check < info.min).any() or (check > info.max).any()):
                     raise OverflowError(f"Values exceed {n_code} range [{info.min}, {info.max}]")
                 array_stack.append(n_array.astype(n_code).view(numpy.uint8).reshape(num_vertex, buffer_strides[i]))
             else:
@@ -318,7 +322,7 @@ def write_vb(vb_data, vb_filename, fmt_struct, e = '<', interleave = True):
     else:
         print("Decoding error when trying to interpret fmt file for {0}!\r\n".format(vb_filename))
         input("Press Enter to abort.")
-        raise
+        raise ValueError("No stride found in fmt file.")
     return
 
 # The following two functions are purely for convenience
@@ -336,7 +340,7 @@ def read_struct_from_json(filename, raise_on_fail = True):
                 return(False)
 
 def write_struct_to_json(struct, filename):
-    if not filename[:-5] == '.json':
+    if not filename[-5:] == '.json':
         filename += '.json'
     with open(filename, "wb") as f:
         f.write(json.dumps(struct, indent=4).encode("utf-8"))
