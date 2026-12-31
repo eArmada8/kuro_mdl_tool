@@ -153,11 +153,11 @@ def fix_weight_groups(submesh, global_node_dict):
     new_submesh['vb'][bone_element_index]['fmt']['Format'] = re.sub("32","16", new_submesh['vb'][bone_element_index]['fmt']['Format'])
     new_submesh = fix_strides(new_submesh)
     # Remove invalid weight numbers (<0.00001 and negative numbers)
-    #for i in range(len(new_submesh['vb'][weight_element_index]['Buffer'])):
-        #new_submesh['vb'][weight_element_index]['Buffer'][i] = list(new_submesh['vb'][weight_element_index]['Buffer'][i])
-        #for j in range(len(new_submesh['vb'][weight_element_index]['Buffer'][i])):
-            #if (new_submesh['vb'][weight_element_index]['Buffer'][i][j] < 0.0000001):
-                #new_submesh['vb'][weight_element_index]['Buffer'][i][j] = 0
+    for i in range(len(new_submesh['vb'][weight_element_index]['Buffer'])):
+        new_submesh['vb'][weight_element_index]['Buffer'][i] = list(new_submesh['vb'][weight_element_index]['Buffer'][i])
+        for j in range(len(new_submesh['vb'][weight_element_index]['Buffer'][i])):
+            if (new_submesh['vb'][weight_element_index]['Buffer'][i][j] < 0.0000001):
+                new_submesh['vb'][weight_element_index]['Buffer'][i][j] = 0
     return(new_submesh)
 
 # glTF does not support BGRA colors, reverse if BGRA
@@ -169,26 +169,53 @@ def fix_color_order(submesh, gltf_fmt):
             gltf_fmt['elements'][i]['Format'] = gltf_fmt['elements'][i]['Format'].replace("R","b").replace("B","r").upper()
     return(submesh, gltf_fmt)
 
+# Native files rarely have zero-length vectors, this is just to prevent crashes with hand-modified models
+def _normalize_vec3_with_fallback (vector, fallback = [0.0, 1.0, 0.0]):
+    vec_len = numpy.linalg.norm(vector)
+    if vec_len > 1e-6:
+        return (vector / vec_len).tolist()
+    else:
+        return fallback
+
 # glTF does not support VEC4 normals, strip off the last value if .mdl using R8G8B8A8_SNORM
 def fix_normal_length(submesh, gltf_fmt):
-    normal_element_index = int([x for x in gltf_fmt['elements'] if x['SemanticName'] == 'NORMAL'][0]['id'])
-    submesh['vb'][normal_element_index]['Buffer'] = [x[0:3] for x in submesh['vb'][normal_element_index]['Buffer']]
+    semantic_indices = [x['SemanticName'] for x in gltf_fmt['elements']]
+    if not 'NORMAL' in semantic_indices:
+        return(submesh, gltf_fmt)
+    normal_element_index = semantic_indices.index('NORMAL')
+    for i in range(len(submesh['vb'][normal_element_index]['Buffer'])):
+        vec = _normalize_vec3_with_fallback(submesh['vb'][normal_element_index]['Buffer'][i][0:3])
+        submesh['vb'][normal_element_index]['Buffer'][i] = vec
     gltf_fmt['elements'][normal_element_index]['Format'] = 'R32G32B32_FLOAT'
     gltf_fmt['elements'][normal_element_index]['componentStride'] = 12
     gltf_fmt['elements'][normal_element_index]['accessor_type'] = 'VEC3'
-    # Fix offsets and stride
-    gltf_fmt['stride'] = 0
-    for i in range(len(gltf_fmt['elements'])):
-        gltf_fmt['elements'][i]['AlignedByteOffset'] = gltf_fmt['stride']
-        gltf_fmt['stride'] += gltf_fmt['elements'][i]['componentStride']
     return(submesh, gltf_fmt)
 
-def fix_tangent_length(submesh):
-    tangent_element_index = int([x for x in submesh['fmt']['elements'] if x['SemanticName'] == 'TANGENT'][0]['id'])
+# glTF does not support VEC3 tangents (or R8G8B8A8_SNORM where the 4th value is 0.0)
+def fix_tangent_length(submesh, gltf_fmt):
+    semantic_indices = [x['SemanticName'] for x in gltf_fmt['elements']]
+    if not 'TANGENT' in semantic_indices:
+        return(submesh, gltf_fmt)
+    tangent_element_index = semantic_indices.index('TANGENT')
+    uv_buffer = submesh['vb'][semantic_indices.index('TEXCOORD_0')]['Buffer'] if 'TEXCOORD_0' in semantic_indices else []
     for i in range(len(submesh['vb'][tangent_element_index]['Buffer'])):
-        submesh['vb'][tangent_element_index]['Buffer'][i][0:3] =\
-            (submesh['vb'][tangent_element_index]['Buffer'][i][0:3] / numpy.linalg.norm(submesh['vb'][tangent_element_index]['Buffer'][i][0:3])).tolist()
-    return(submesh)
+        vec = _normalize_vec3_with_fallback(submesh['vb'][tangent_element_index]['Buffer'][i][0:3])
+        if len(uv_buffer) > i and uv_buffer[i][0] < 0:
+            submesh['vb'][tangent_element_index]['Buffer'][i] = [-x for x in vec] + [-1.0]
+        else:
+            submesh['vb'][tangent_element_index]['Buffer'][i] = vec + [1.0]
+    gltf_fmt['elements'][tangent_element_index]['Format'] = 'R32G32B32A32_FLOAT'
+    gltf_fmt['elements'][tangent_element_index]['componentStride'] = 16
+    gltf_fmt['elements'][tangent_element_index]['accessor_type'] = 'VEC4'
+    return(submesh, gltf_fmt)
+
+def update_gltf_fmt_strides_and_offsets(gltf_fmt):
+    stride = 0
+    for i in range(len(gltf_fmt['elements'])):
+        gltf_fmt['elements'][i]['AlignedByteOffset'] = stride
+        stride += gltf_fmt['elements'][i]['componentStride']
+    gltf_fmt['stride'] = stride
+    return(gltf_fmt)
 
 def isolate_animation_data (mdl_data):
     with io.BytesIO(mdl_data) as f:
@@ -326,7 +353,7 @@ def generate_materials(gltf_data, material_struct):
             gltf_data['textures'].append(texture)
         if len(material_struct[i]['textures']) == 0: # Hide invisible meshes (e.g. shadow meshes)
             material['alphaMode'] = 'MASK'
-            material['alphaCutoff'] = 1.0
+            material['alphaCutoff'] = 1.1 # Per glTF rules, alpha *above* 1.0 hides the entire mesh
         gltf_data['materials'].append(material)
     return(gltf_data)
 
@@ -338,6 +365,7 @@ def write_glTF(filename, skel_struct, mesh_struct = False, material_struct = Fal
         gltf_data['animations'] = [{ 'channels': [], 'samplers': [] }]
     gltf_data['bufferViews'] = []
     gltf_data['buffers'] = []
+    gltf_data['extensionsUsed'] = ['KHR_texture_transform']
     if not mesh_struct == False:
         gltf_data['meshes'] = []
         gltf_data['materials'] = []
@@ -345,7 +373,6 @@ def write_glTF(filename, skel_struct, mesh_struct = False, material_struct = Fal
     if not mesh_struct == False:
         gltf_data['samplers'] = []
     gltf_data['scenes'] = [{}]
-    gltf_data['scenes'][0]['nodes'] = [0]
     gltf_data['scene'] = 0
     gltf_data['skins'] = []
     if not mesh_struct == False:
@@ -380,7 +407,7 @@ def write_glTF(filename, skel_struct, mesh_struct = False, material_struct = Fal
                 node['translation'] = skel_struct[i]['pos_xyz']
         gltf_data['nodes'].append(node)
     for i in range(len(gltf_data['nodes'])):
-        if len(gltf_data['nodes'][i]['children']) == 0:
+        if len(gltf_data['nodes'][i]['children']) == 0 and i > 0:
             del(gltf_data['nodes'][i]['children'])
     if not ani_struct == False:
         node_dict = {gltf_data['nodes'][j]['name']:j for j in range(len(gltf_data['nodes']))}
@@ -431,6 +458,8 @@ def write_glTF(filename, skel_struct, mesh_struct = False, material_struct = Fal
                 gltf_fmt = convert_fmt_for_gltf(make_fmt_struct(submesh))
                 submesh, gltf_fmt = fix_color_order(submesh, gltf_fmt)
                 submesh, gltf_fmt = fix_normal_length(submesh, gltf_fmt)
+                submesh, gltf_fmt = fix_tangent_length(submesh, gltf_fmt)
+                gltf_fmt = update_gltf_fmt_strides_and_offsets(gltf_fmt)
                 primitive = {"attributes":{}}
                 vb_stream = io.BytesIO()
                 write_vb_stream(submesh['vb'], vb_stream, gltf_fmt, e='<', interleave = False)
@@ -491,7 +520,7 @@ def write_glTF(filename, skel_struct, mesh_struct = False, material_struct = Fal
                 else:
                     material_idx = len(gltf_data['materials'])
                     gltf_data['materials'].append({'name': 'collision',
-                        'alphaMode': 'MASK', 'alphaCutoff': 1.0})
+                        'alphaMode': 'MASK', 'alphaCutoff': 1.1})
                 print("Processing {0} collision mesh...".format(mesh_struct["mesh_blocks"][i]["name"]))
                 submesh = mesh_struct["mesh_collision_data"][i]["collision_mesh"]
                 gltf_fmt = convert_fmt_for_gltf(submesh['fmt'])
@@ -584,7 +613,6 @@ def write_glTF(filename, skel_struct, mesh_struct = False, material_struct = Fal
                         "byteOffset": len(giant_buffer),\
                         "byteLength": len(inv_mtx_buffer)})
                     giant_buffer += inv_mtx_buffer
-                gltf_data['scenes'][0]['nodes'].append(mesh_node)
             section2_metadata[mesh_struct["mesh_blocks"][i]["name"]] = {
                 'unk0': mesh_struct["mesh_blocks"][i]["section2"]["unk0"],
                 'unk1': mesh_struct["mesh_blocks"][i]["section2"]["unk1"],
@@ -596,6 +624,10 @@ def write_glTF(filename, skel_struct, mesh_struct = False, material_struct = Fal
         if len(joints) > 0:
             skin['joints'] = joints
         gltf_data['skins'].append(skin)
+    if len(gltf_data['skins']) == 0:
+        del(gltf_data['skins'])
+    child_nodes = set([x for y in gltf_data['nodes'] for x in y.get('children', [])])
+    gltf_data['scenes'][0]['nodes'] = [x for x in range(len(gltf_data['nodes'])) if x not in child_nodes]
     gltf_data['buffers'].append({"byteLength": len(giant_buffer)})
     if write_glb == True:
         with open(filename[:-4]+'.glb', 'wb') as f:
