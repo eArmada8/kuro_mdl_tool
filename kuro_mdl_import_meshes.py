@@ -368,6 +368,11 @@ def build_mesh_section (mdl_filename, kuro_ver = 1):
             primitive_flags = (mesh_struct_metadata[i]["primitives"][j]["primitive_flags"]
                 if 'primitive_flags' in mesh_struct_metadata[i]["primitives"][j]
                 else 0) # Kuro 1 does not have this field
+            # Set color order flag even if there is no COLOR buffer (1 = BGRA, 2 = RGBA)
+            if kuro_ver == 2:
+                primitive_flags = (primitive_flags | 1) & ~6
+            elif kuro_ver > 2:
+                primitive_flags = (primitive_flags | 2) & ~1
             for k in range(len(vb)):
                 dxgi_format = fmt["elements"][k]["Format"].split('DXGI_FORMAT_')[-1]
                 dxgi_format_split = dxgi_format.split('_')
@@ -450,11 +455,11 @@ def build_mesh_section (mdl_filename, kuro_ver = 1):
                     case "UNORM":
                         element_type = 'B'
                         float_max = ((2**8)-1)
-                        data_list = [int(round(min(max(x,0), 1) * float_max)) for x in list(chain.from_iterable(current_buffer))]
+                        data_list = [int(round(min(max(0,x), 1) * float_max)) for x in list(chain.from_iterable(current_buffer))]
                     case "SNORM":
                         element_type = 'b'
                         float_max = ((2**(8-1))-1)
-                        data_list = [int(round(min(max(x,-1), 1) * float_max)) for x in list(chain.from_iterable(current_buffer))]
+                        data_list = [int(round(min(max(x if not x != x else 0,-1), 1) * float_max)) for x in list(chain.from_iterable(current_buffer))]
                 raw_buffer = struct.pack("<{0}{1}".format(len(data_list), element_type), *data_list)
                 if kuro_ver == 1:
                     primitive_buffer.extend(struct.pack("<3I", type_int, len(raw_buffer), vec_stride) + raw_buffer)
