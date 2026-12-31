@@ -19,7 +19,7 @@ try:
 except ModuleNotFoundError as e:
     print("Python module missing! {}".format(e.msg))
     input("Press Enter to abort.")
-    raise   
+    raise
 
 # This script outputs complete vgmaps by default, change the following line to False to change
 complete_vgmaps_default = True
@@ -191,13 +191,32 @@ def parse_primitive_header (primitive_data):
             data_offset += element["size"]
             primitive_info.append(element)
     return(primitive_info)
-            
+
 def obtain_mesh_data (mdl_data, material_struct, trim_for_gpu = False):
     kuro_ver = get_kuro_ver(mdl_data)
     mesh_data = isolate_mesh_data(mdl_data)
     if mesh_data == False:
         return False
-    material_dict = {i:material_struct[i]['material_name'] for i in range(len(material_struct))}
+    material_dict = {}
+    for i in range(len(material_struct)):
+        material = {'name': material_struct[i]['material_name']}
+        switches = [x['material_switch_name'] for x in material_struct[i]['material_switches']]
+        num_color = 0
+        if (material_struct[i]['shader_name'] == 'fur'
+            or ('SWITCH_VERTEXCOLOR' in switches)
+            or ('SWITCH_VERTEXCOLOR0' in switches)
+            or ('SWITCH_SHAKING' in switches and 'SWITCH_SHAKINGVCOLOR' in switches)):
+            num_color = 1
+        if 'SWITCH_VERTEXCOLOR1' in switches:
+            num_color = 2
+        if num_color > 0 and len(material_struct[i]['color_indices']) > 0:
+            num_color = max(num_color, max(material_struct[i]['color_indices']) + 1) # In case of unusual mapping
+        material['num_color'] = num_color
+        if len(material_struct[i]['uv_map_indices']) > 0:
+            material['num_uvs'] = max(material_struct[i]['uv_map_indices']) + 1
+        else:
+            material['num_uvs'] = -1 # Keep all
+        material_dict[i] = material
     if kuro_ver > 1:
         primitive_data = isolate_primitive_data(mdl_data)
         primitive_info = parse_primitive_header(primitive_data)
@@ -219,7 +238,8 @@ def obtain_mesh_data (mdl_data, material_struct, trim_for_gpu = False):
             for j in range(mesh_block["primitive_count"]):
                 primitive = {}
                 primitive["id_referenceonly"] = j # Not used at all for repacking, purely for convenience
-                primitive["material"] = material_dict[struct.unpack("<I",f.read(4))[0]]
+                current_material = material_dict[struct.unpack("<I",f.read(4))[0]]
+                primitive["material"] = current_material['name']
                 if kuro_ver == 1:
                     primitive["num_of_elements"], = struct.unpack("<I",f.read(4))
                 elif kuro_ver > 1:
@@ -353,8 +373,14 @@ def obtain_mesh_data (mdl_data, material_struct, trim_for_gpu = False):
                         # The next two lines makes the buffer fully compatible with lib_fmtibvb
                         buffer["SemanticName"] = buffer["fmt"]["SemanticName"]
                         buffer["SemanticIndex"] = buffer["fmt"]["SemanticIndex"]
-                        # If Trim for GPU is on, discard texcoords above the 3rd, and the unknown buffers
-                        if (trim_for_gpu == False) or (element_index < 3 and not element["type_int"] == 3):
+                        # If Trim for GPU is on, discard unmapped texcoord and color buffers
+                        discard = False
+                        if trim_for_gpu == True and kuro_ver <= 2:
+                            if ((element["type_int"] == 3 and element_index >= current_material['num_color'])
+                                or (element["type_int"] == 4 and current_material['num_uvs'] != -1
+                                and element_index >= current_material['num_uvs'])):
+                                discard = True
+                        if discard == False:
                             aligned_byte_offset += element["stride"]
                             buffer["Buffer"] = buffer_data
                             buffers.append(buffer)
@@ -362,7 +388,7 @@ def obtain_mesh_data (mdl_data, material_struct, trim_for_gpu = False):
                     elements.append(element)
                 ibvb["ib"] = ib
                 ibvb["vb"] = buffers
-                mesh_buffers.append(ibvb)                    
+                mesh_buffers.append(ibvb)
                 primitive["Elements"] = elements
                 primitives.append(primitive)
             mesh_block["primitives"] = primitives
@@ -630,7 +656,7 @@ if __name__ == "__main__":
             parser.add_argument('-p', '--partialmaps', help="Provide vgmaps with non-empty groups only", action="store_false")
         else:
             parser.add_argument('-c', '--completemaps', help="Provide vgmaps with entire mesh skeleton", action="store_true")
-        parser.add_argument('-t', '--trim_for_gpu', help="Trim vertex buffer for GPU injection (3DMigoto)", action="store_true")
+        parser.add_argument('-t', '--trim_for_gpu', help="Trim vertex buffer of unused semantics (MDL v1/v2 only)", action="store_true")
         parser.add_argument('-d', '--dump_collision_nodes', help="Dump collision BVH nodes in JSON format", action="store_true")
         parser.add_argument('-o', '--overwrite', help="Overwrite existing files", action="store_true")
         parser.add_argument('mdl_filename', help="Name of mdl file to export from (required).")
@@ -640,7 +666,7 @@ if __name__ == "__main__":
         else:
             complete_maps = args.completemaps
         if os.path.exists(args.mdl_filename) and args.mdl_filename[-4:].lower() == '.mdl':
-            process_mdl(args.mdl_filename, complete_maps = complete_maps, trim_for_gpu = args.trim_for_gpu, 
+            process_mdl(args.mdl_filename, complete_maps = complete_maps, trim_for_gpu = args.trim_for_gpu,
             dump_collision_nodes = args.dump_collision_nodes, overwrite = args.overwrite)
     else:
         mdl_files = glob.glob('*.mdl')

@@ -631,7 +631,7 @@ def process_mdl (mdl_file, overwrite = False, write_glb = True, dump_extra_anima
     if (overwrite == True) or not (os.path.exists(mdl_file[:-4] + '.gltf') or os.path.exists(mdl_file[:-4] + '.glb')):
         mdl_data = decryptCLE(mdl_data)
         material_struct = obtain_material_data(mdl_data)
-        mesh_struct = obtain_mesh_data(mdl_data, material_struct = material_struct, trim_for_gpu = False)
+        mesh_struct = obtain_mesh_data(mdl_data, material_struct = material_struct, trim_for_gpu = True)
         skel_struct = process_skeleton_data(obtain_skeleton_data(mdl_data))
         ani_data = isolate_animation_data(mdl_data)
         ani_struct = obtain_animation_data(ani_data)
