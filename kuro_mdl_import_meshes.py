@@ -311,8 +311,9 @@ def build_mesh_section (mdl_filename, kuro_ver = 1):
             expected_vgmap = {mesh_struct_metadata[i]['nodes'][j]['name']:j for j in range(len(mesh_struct_metadata[i]['nodes']))}
         else:
             expected_vgmap = {}
-        # Initialize bounding box - I have no idea why this works, but it does.
-        bbox = {'min_x': True, 'min_y': True, 'min_z': True, 'max_x': False, 'max_y': False, 'max_z': False}
+        # Initialize bounding box
+        bbox = {'min_x': float('inf'), 'min_y': float('inf'), 'min_z': float('inf'),
+            'max_x': float('-inf'), 'max_y': float('-inf'), 'max_z': float('-inf')}
         for j in range(len(mesh_struct_metadata[i]["primitives"])):
             try:
                 mesh_filename = mdl_filename + '/{0}_{1}_{2:02d}'.format(i, safe_filename, j)
@@ -535,6 +536,8 @@ def build_mesh_section (mdl_filename, kuro_ver = 1):
                 bbox['max_x'] = max(bbox['max_x'], node_list[0]['max'][0])
                 bbox['max_y'] = max(bbox['max_y'], node_list[0]['max'][1])
                 bbox['max_z'] = max(bbox['max_z'], node_list[0]['max'][2])
+            if bbox['min_x'] > bbox['max_x']: # No submeshes and no collision mesh
+                bbox = {x: 0.0 for x in bbox}
             raw_section2 = bytearray(struct.pack("<3fI3fI", bbox['min_x'], bbox['min_y'], bbox['min_z'],
                 mesh_struct_metadata[i]["section2"]["unk0"],
                 bbox['max_x'], bbox['max_y'],bbox['max_z'],
