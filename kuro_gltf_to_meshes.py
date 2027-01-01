@@ -49,13 +49,13 @@ def read_stream (gltf, accessor_num):
                 f.seek(bufferview.byteStride - componentStride, 1)
     if accessor.normalized == True:
         for i in range(len(data)):
-            if componentType == 'b':
+            if componentType[accessor.componentType] == 'b':
                 data[i] = [x / ((2**(8-1))-1) for x in data[i]]
-            elif componentType == 'B':
+            elif componentType[accessor.componentType] == 'B':
                 data[i] = [x / ((2**8)-1) for x in data[i]]
-            elif componentType == 'h':
+            elif componentType[accessor.componentType] == 'h':
                 data[i] = [x / ((2**(16-1))-1) for x in data[i]]
-            elif componentType == 'H':
+            elif componentType[accessor.componentType] == 'H':
                 data[i] = [x / ((2**16)-1) for x in data[i]]
     return(data)
 
@@ -132,10 +132,10 @@ def calc_tangents (submesh):
     return (tanBuffer, binormalBuffer)
 
 def dump_meshes (mesh_node, gltf, complete_maps = False):
-    basename = mesh_node.name
+    basename = mesh_node.name.replace(':','_')
     mesh = gltf.meshes[mesh_node.mesh]
     non_duplicated_materials = [x.name for x in gltf.materials
-        if (len(x.name) > 4 and not (x.name[-4] == '.' and x.name[-3:].isdigit()))]
+        if not (len(x.name) > 4 and x.name[-4] == '.' and x.name[-3:].isdigit())]
     if mesh_node.skin is not None:
         skin = gltf.skins[mesh_node.skin]
         vgmap = {gltf.nodes[skin.joints[i]].name:i for i in range(len(skin.joints))}
@@ -237,7 +237,9 @@ def build_skeleton_struct (model_gltf, metadata = {}):
         skin_joints = [i for i in range(len(model_gltf.nodes)) if model_gltf.nodes[i].name not in metadata['non_skin_meshes']]
     else:
         skin_joints = sorted(list(set([x for y in model_gltf.skins for x in y.joints])))
-    mesh_nodes = [i for i in range(len(model_gltf.nodes)) if model_gltf.nodes[i].mesh is not None]
+    mesh_nodes = sorted([i for i in range(len(model_gltf.nodes))
+        if model_gltf.nodes[i].mesh is not None],
+        key=lambda i: model_gltf.nodes[i].mesh)
     skel_struct = []
     #Need to reorder nodes so that the root node is on top
     top_nodes = [i for i in range(len(model_gltf.nodes)) if i not in \
@@ -287,7 +289,7 @@ def build_skeleton_struct (model_gltf, metadata = {}):
                 transform["scale"] = [1.0,1.0,1.0]
         if new_to_old_node_ids[i] in mesh_nodes:
             skel_node['type'] = 2
-            skel_node['mesh_index'] = new_node.mesh
+            skel_node['mesh_index'] = mesh_nodes.index(new_to_old_node_ids[i])
         else:
             if not locators == False:
                 if new_node.name in locators:
@@ -319,22 +321,6 @@ def build_skeleton_struct (model_gltf, metadata = {}):
         skel_struct.append(skel_node)
     return(skel_struct)
 
-def define_bounding_box(composite_vbs):
-    # Initialize bounding box - I have no idea why this works, but it does.
-    box = {'min_x': True, 'min_y': True, 'min_z': True, 'max_x': False, 'max_y': False, 'max_z': False}
-    # Check every position coordinate and spread out
-    for i in range(len(composite_vbs)):
-        element = int([x['id'] for x in composite_vbs[i]['fmt']['elements'] if x['SemanticName'] == 'POSITION'][0])
-        #if len(composite_vbs[i]['vb'][element]['Buffer']) > 0:
-        for j in range(len(composite_vbs[i]['vb'][element]['Buffer'])):
-            box['min_x'] = min(box['min_x'], composite_vbs[i]['vb'][element]['Buffer'][j][0])
-            box['min_y'] = min(box['min_y'], composite_vbs[i]['vb'][element]['Buffer'][j][1])
-            box['min_z'] = min(box['min_z'], composite_vbs[i]['vb'][element]['Buffer'][j][2])
-            box['max_x'] = max(box['max_x'], composite_vbs[i]['vb'][element]['Buffer'][j][0])
-            box['max_y'] = max(box['max_y'], composite_vbs[i]['vb'][element]['Buffer'][j][1])
-            box['max_z'] = max(box['max_z'], composite_vbs[i]['vb'][element]['Buffer'][j][2])
-    return(box)
-
 def process_gltf (gltf_filename, complete_maps = complete_vgmaps_default, overwrite = False):
     print("Processing {0}...".format(gltf_filename))
     try:
@@ -357,26 +343,27 @@ def process_gltf (gltf_filename, complete_maps = complete_vgmaps_default, overwr
         mesh_nodes = sorted([x for x in model_gltf.nodes if x.mesh is not None], key=lambda x: x.mesh)
         mesh_metadata = []
         collision_flags = {'CF':64, 'CA':24, 'CK':16, 'CS':8, 'CI':4, 'CP':2}
-        for mesh_node in mesh_nodes:
+        for mesh_index, mesh_node in enumerate(mesh_nodes):
             submeshes = dump_meshes(mesh_node, model_gltf, complete_maps = complete_maps)
             mesh_node_metadata = { 'name': mesh_node.name, 'primitives': [] }
             for i in range(len(submeshes)):
-                write_fmt(submeshes[i]['fmt'], '{0}/{1}_{2}.fmt'.format(model_name, mesh_node.mesh, submeshes[i]['name']))
-                write_ib(submeshes[i]['ib'], '{0}/{1}_{2}.ib'.format(model_name, mesh_node.mesh, submeshes[i]['name']), submeshes[i]['fmt'])
-                write_vb(submeshes[i]['vb'], '{0}/{1}_{2}.vb'.format(model_name, mesh_node.mesh, submeshes[i]['name']), submeshes[i]['fmt'])
+                write_fmt(submeshes[i]['fmt'], '{0}/{1}_{2}.fmt'.format(model_name, mesh_index, submeshes[i]['name']))
+                write_ib(submeshes[i]['ib'], '{0}/{1}_{2}.ib'.format(model_name, mesh_index, submeshes[i]['name']), submeshes[i]['fmt'])
+                write_vb(submeshes[i]['vb'], '{0}/{1}_{2}.vb'.format(model_name, mesh_index, submeshes[i]['name']), submeshes[i]['fmt'])
                 if 'vgmap' in submeshes[i]:
-                    with open('{0}/{1}_{2}.vgmap'.format(model_name, mesh_node.mesh, submeshes[i]['name']), 'wb') as f:
+                    with open('{0}/{1}_{2}.vgmap'.format(model_name, mesh_index, submeshes[i]['name']), 'wb') as f:
                         f.write(json.dumps(submeshes[i]['vgmap'], indent=4).encode("utf-8"))
                 if (model_gltf.meshes[mesh_node.mesh].primitives[i].material is not None
                 and not model_gltf.materials[model_gltf.meshes[mesh_node.mesh].primitives[i].material].name == 'collision'):
                     mesh_node_metadata['primitives'].append({'id_referenceonly': i,\
                         'material': submeshes[i]['material']})
+                elif model_gltf.meshes[mesh_node.mesh].primitives[i].material is None:
+                    print("Warning: Mesh {} is missing a material and will be omitted!".format(submeshes[i]['name']))
             if not mesh_node.skin is None:
                 ibmtx_raw = read_stream(model_gltf, model_gltf.skins[mesh_node.skin].inverseBindMatrices)
                 bind_mtx = [numpy.linalg.inv(numpy.array([x[0:4],x[4:8],x[8:12],x[12:16]]).transpose()).transpose().tolist() for x in ibmtx_raw]
                 joint_names = [model_gltf.nodes[x].name for x in model_gltf.skins[mesh_node.skin].joints]
                 mesh_node_metadata['nodes'] = [{'name': joint_names[i], 'matrix': bind_mtx[i]} for i in range(len(bind_mtx))]
-            bbox = define_bounding_box(submeshes)
             if 'section2_metadata' in metadata and mesh_node.name in metadata['section2_metadata']:
                 unk0 = metadata['section2_metadata'][mesh_node.name]["unk0"]
                 unk1 = metadata['section2_metadata'][mesh_node.name]["unk1"]
@@ -392,8 +379,6 @@ def process_gltf (gltf_filename, complete_maps = complete_vgmaps_default, overwr
             f.write(json.dumps(skel_struct, indent=4).encode("utf-8"))    
         with open('{0}/mesh_info.json'.format(model_name), "wb") as f:
             f.write(json.dumps(mesh_metadata, indent=4).encode("utf-8"))    
-        with open('{0}/mdl_version.json'.format(model_name), 'wb') as f:
-            f.write(json.dumps({'mdl_version': 1}, indent=4).encode("utf-8"))
     return True
 
 if __name__ == "__main__":
@@ -418,7 +403,7 @@ if __name__ == "__main__":
             complete_maps = args.partialmaps
         else:
             complete_maps = args.completemaps
-        if os.path.exists(args.gltf_filename) and len(args.gltf_filename[-4:].lower().split('.gl')) > 1:
+        if os.path.exists(args.gltf_filename) and args.gltf_filename.lower().endswith(('.glb', '.gltf')):
             process_gltf(args.gltf_filename, complete_maps = complete_maps, overwrite = args.overwrite)
     else:
         gltf_files = glob.glob('*.gl*')
