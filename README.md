@@ -121,6 +121,8 @@ Animations will also be converted into glTF (in .glb format).  The glb files can
 
 It will search the current folder for mdl files and convert them all, unless you use command line options.
 
+*NOTE:* For glTF compliance, tangents are stored as VEC4 and follow the game shader's convention (w is negated if the UV has a negative x-coordinate).
+
 **Command line arguments:**
 `kuro_mdl_to_basic_gltf.py [-h] [-o] [-t] [-d] [-c] mdl_filename`
 
@@ -176,6 +178,8 @@ This option will direct the script to read the skeleton and all animation data f
 Double click the python script to run, and it will attempt to pull the meshes, skeleton and bone palettes out of each glTF file it finds (.glb or .gltf).  It will write to the same folder that kuro_mdl_export_meshes.py writes to.  This is very experimental, and it can only output in MDL v1 format (i.e. for Kuro 1, although CLE Kuro 2 accepts MDL v1 files).  It does not output materials, so use the material_info.json from kuro_mdl_export_meshes.py.  Any mesh using `collision` as a material will be converted into a collision mesh.
 
 *NOTE:* For more complex models, sometimes Blender will automatically duplicate materials and append `.001`, `.002`, etc to the end of the new duplicated material.  This script will attempt to detect duplicated materials, and ask if you want to revert to the original.
+
+*NOTE:* `kuro_mdl_to_basic_gltf.py` negates tangents when the UV x-coordinate is negative (same as the game engine).  This tool does not reverse this, because Blender and other tools do not do this.  Therefore, this script will produce correct output with glTF files exported from Blender etc, but will have subtle lighting errors if this script is run on .glb directly exported from `kuro_mdl_to_basic_gltf.py` without subsequent modification in Blender etc.
 
 **Command line arguments:**
 `kuro_gltf_to_meshes.py [-h] [-c] [-o] mdl_filename`
